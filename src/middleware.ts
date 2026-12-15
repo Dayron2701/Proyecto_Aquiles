@@ -25,6 +25,12 @@ export async function middleware(request: NextRequest) {
   });
 
   await supabase.auth.getUser();
+  const pathname = request.nextUrl.pathname;
+  if (pathname === "/app" || pathname.startsWith("/app/") ||
+      pathname === "/acceder" || pathname === "/registro" || pathname === "/recuperar" ||
+      pathname === "/restablecer" || pathname.startsWith("/auth/") || pathname.startsWith("/api/auth/")) {
+    response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  }
   return response;
 }
 
