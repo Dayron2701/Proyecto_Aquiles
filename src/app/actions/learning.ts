@@ -36,6 +36,8 @@ export async function changePasswordAction(formData: FormData): Promise<void> {
   const user = await requireUser("/app/ajustes");
   const current = String(formData.get("currentPassword") ?? "");
   const next = String(formData.get("newPassword") ?? "");
+  const confirmation = String(formData.get("confirmPassword") ?? "");
+  if (next !== confirmation) redirect("/app/ajustes?error=Las%20contrase%C3%B1as%20no%20coinciden");
   if (next.length < 8) {
     redirect("/app/ajustes?error=La%20nueva%20contrase%C3%B1a%20necesita%208%20caracteres");
   }
@@ -54,9 +56,17 @@ export async function changePasswordAction(formData: FormData): Promise<void> {
   }
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.updateUser({ password: next });
+  // Verify the existing secret against Supabase, not merely the current session.
+  // This also supports projects where the current-password enforcement setting is disabled.
+  const verified = await supabase.auth.signInWithPassword({ email: user.email, password: current });
+  if (verified.error || verified.data.user?.id !== user.id) {
+    redirect("/app/ajustes?error=La%20contrase%C3%B1a%20actual%20no%20coincide");
+  }
+  const { error } = await supabase.auth.updateUser({ password: next, current_password: current });
   if (error) {
     redirect(`/app/ajustes?error=${encodeURIComponent(error.message)}`);
   }
+  // End other sessions after changing the credential, leaving this verified session active.
+  await supabase.auth.signOut({ scope: "others" });
   redirect("/app/ajustes?ok=password");
 }

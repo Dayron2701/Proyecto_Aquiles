@@ -6,6 +6,7 @@ import { loginAction } from "@/app/actions/auth";
 import { demoCredentials } from "@/lib/seed";
 import { isDemoMode } from "@/lib/env";
 import { googleEnabled } from "@/lib/google";
+import { safeAuthNext } from "@/lib/auth-redirect";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; mensaje?: string; next?: string }>;
 }) {
   const params = await searchParams;
-  const next = params.next && params.next.startsWith("/") ? params.next : "/app";
+  const next = safeAuthNext(params.next);
   const demo = isDemoMode();
   const google = googleEnabled();
 
@@ -26,6 +27,9 @@ export default async function LoginPage({
         <div className="form-ok">
           Te hemos enviado un correo para confirmar la cuenta. Revisa también la carpeta de spam.
         </div>
+      )}
+      {params.mensaje === "password-restablecida" && (
+        <div className="form-ok" role="status">Contraseña restablecida. Inicia sesión con la nueva contraseña.</div>
       )}
       {params.mensaje === "demo-reiniciado" && (
         <div className="form-ok">Los datos de demostración se han restaurado.</div>
