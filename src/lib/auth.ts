@@ -55,25 +55,10 @@ export async function getCurrentUser(): Promise<Profile | null> {
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-  if (data) return mapProfile(data as SupabaseProfileRow);
-
-  return {
-    id: user.id,
-    email: user.email ?? "",
-    fullName:
-      (user.user_metadata?.full_name as string | undefined) ??
-      user.email?.split("@")[0] ??
-      "Atleta",
-    role: "player",
-    avatarUrl: null,
-    heightCm: null,
-    level: "Principiante",
-    goal: null,
-    proUntil: null,
-    suspended: false,
-    createdAt: user.created_at,
-  };
+  const { data, error } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+  // Fail closed rather than assigning a default role when the real profile cannot be read.
+  if (error || !data) return null;
+  return mapProfile(data as SupabaseProfileRow);
 }
 
 export async function requireUser(nextPath?: string): Promise<Profile> {
