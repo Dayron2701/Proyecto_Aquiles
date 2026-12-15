@@ -200,6 +200,7 @@ export default async function SettingsPage({
               </div>
               <KeyRound size={19} className="panel-icon" />
             </div>
+            <p className="small muted">Si accedes con Google y no tienes contraseña, utiliza <Link href="/recuperar">recuperar acceso</Link> para establecer una.</p>
             <form action={changePasswordAction} className="form-grid">
               <label className="field">
                 <span>Contraseña actual</span>
@@ -215,6 +216,10 @@ export default async function SettingsPage({
                   minLength={8}
                   placeholder="Mínimo 8 caracteres"
                 />
+              </label>
+              <label className="field">
+                <span>Repite la nueva contraseña</span>
+                <input type="password" name="confirmPassword" autoComplete="new-password" required minLength={8} />
               </label>
               <button type="submit" className="btn btn-outline">
                 Cambiar contraseña
