@@ -1,4 +1,6 @@
 export function isDemoMode(): boolean {
+  // The production Aquiles deployment must use real accounts, never seeded demo users.
+  if (process.env.VERCEL_ENV === "production") return false;
   if (process.env.AQUILES_DEMO === "1") return true;
   return !process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 }
