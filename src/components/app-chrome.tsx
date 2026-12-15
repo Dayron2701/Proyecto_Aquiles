@@ -28,6 +28,7 @@ import { Wordmark } from "./wordmark";
 import { ThemeToggle } from "./theme-toggle";
 import { logoutAction } from "@/app/actions/auth";
 import { initials } from "@/lib/format";
+import { SESSION_SIGNAL } from "./session-notifier";
 
 type NavItem = { href: string; label: string; icon: React.ElementType; exact?: boolean };
 
@@ -100,10 +101,63 @@ export function AppChrome({
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(false);
 
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    let ended = false;
+    let version = 0;
+    let active: AbortController | null = null;
+    async function check(hide: boolean) {
+      if (ended) return;
+      if (hide) setCheckingSession(true);
+      const request = ++version;
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+        if (!response.ok) throw new Error("session unavailable");
+        const result: { id?: string | null } = await response.json();
+        if (ended || request !== version) return;
+        if (!result.id) {
+          window.location.replace("/acceder");
+        } else if (result.id !== user.id) {
+          // A full navigation discards the old user's rendered data and router cache.
+          window.location.replace("/app");
+        } else {
+          setCheckingSession(false);
+        }
+      } catch {
+        if (!ended && request === version) setCheckingSession(true);
+      }
+    }
+    const focus = () => { if (!document.hidden) void check(true); };
+    const storage = (event: StorageEvent) => { if (event.key === SESSION_SIGNAL && !document.hidden) void check(true); };
+    const visibility = () => {
+      if (document.hidden) setCheckingSession(true);
+      else void check(true);
+    };
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
+    window.addEventListener("focus", focus);
+    window.addEventListener("storage", storage);
+    window.addEventListener("pageshow", restored);
+    document.addEventListener("visibilitychange", visibility);
+    void check(false);
+    const interval = window.setInterval(() => { if (!document.hidden) void check(false); }, 15000);
+    return () => {
+      ended = true;
+      active?.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("storage", storage);
+      window.removeEventListener("pageshow", restored);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [user.id]);
 
   const isAdmin = user.role === "admin";
   const isTrainer = user.role === "trainer";
@@ -123,7 +177,11 @@ export function AppChrome({
   }
 
   return (
-    <div className="app-shell">
+    <>
+    {checkingSession && <div role="status" className="panel" style={{ maxWidth: 480, margin: "15vh auto", padding: 24 }}>
+      Comprobando tu sesión de Aquiles…
+    </div>}
+    <div className="app-shell" style={checkingSession ? { display: "none" } : undefined} aria-hidden={checkingSession || undefined}>
       <aside className={`app-sidebar${open ? " is-open" : ""}`} aria-label="Navegación del panel">
         <div className="side-top">
           <Wordmark href="/app" />
@@ -194,5 +252,6 @@ export function AppChrome({
         <div className="app-content">{children}</div>
       </div>
     </div>
+    </>
   );
 }
