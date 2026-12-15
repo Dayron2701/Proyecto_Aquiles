@@ -11,12 +11,8 @@ import { deliverLoginCode } from "@/lib/email";
 import { issueChallenge, setDemoCode } from "@/lib/two-factor";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Profile } from "@/lib/types";
-
-function safeNext(value: FormDataEntryValue | null): string {
-  const raw = typeof value === "string" ? value : "/app";
-  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
-  return "/app";
-}
+import { safeAuthNext } from "@/lib/auth-redirect";
+import { beginRecovery, clearRecoveryState, hasRecoveryGrant } from "@/lib/recovery-session";
 
 function emailOf(value: FormDataEntryValue | null): string {
   return String(value ?? "").trim().toLowerCase();
@@ -25,7 +21,7 @@ function emailOf(value: FormDataEntryValue | null): string {
 export async function loginAction(formData: FormData): Promise<void> {
   const email = emailOf(formData.get("email"));
   const password = String(formData.get("password") ?? "");
-  const next = safeNext(formData.get("next"));
+  const next = safeAuthNext(formData.get("next"));
   const demoQuick = formData.get("demo") === "1";
 
   if (!email || !password) {
@@ -59,10 +55,11 @@ export async function loginAction(formData: FormData): Promise<void> {
     redirect(next);
   }
 
+  await clearRecoveryState();
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
-    redirect(`/acceder?error=${encodeURIComponent(error.message)}&next=${encodeURIComponent(next)}`);
+    redirect(`/acceder?error=No%20se%20pudo%20iniciar%20sesi%C3%B3n.%20Revisa%20tus%20datos%20o%20confirma%20tu%20correo.&next=${encodeURIComponent(next)}`);
   }
   redirect(next);
 }
@@ -114,6 +111,7 @@ export async function registerAction(formData: FormData): Promise<void> {
     redirect("/app?bienvenida=1");
   }
 
+  await clearRecoveryState();
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signUp({
     email,
@@ -133,26 +131,53 @@ export async function registerAction(formData: FormData): Promise<void> {
 }
 
 export async function logoutAction(): Promise<void> {
+  await clearRecoveryState();
   if (isDemoMode()) {
     await clearDemoSession();
     redirect("/");
   }
   const supabase = await createSupabaseServerClient();
-  await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  if (error) redirect("/app/ajustes?error=No%20se%20pudo%20cerrar%20la%20sesi%C3%B3n.%20Vuelve%20a%20intentarlo.");
   revalidatePath("/", "layout");
   redirect("/");
 }
 
 export async function recoverPasswordAction(formData: FormData): Promise<void> {
   const email = emailOf(formData.get("email"));
-  if (!email) redirect("/recuperar?error=Escribe%20tu%20correo");
-  if (isDemoMode()) {
-    redirect("/recuperar?mensaje=En%20modo%20demo%20usa%20las%20cuentas%20de%20prueba");
-  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) redirect("/recuperar?error=Introduce%20un%20correo%20v%C3%A1lido");
+  if (isDemoMode()) redirect("/recuperar?mensaje=En%20modo%20demo%20usa%20las%20cuentas%20de%20prueba");
+
+  if (!await beginRecovery(email)) redirect("/recuperar?error=La%20recuperaci%C3%B3n%20no%20est%C3%A1%20disponible");
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${siteUrl()}/auth/callback?next=/app/ajustes`,
+    redirectTo: `${siteUrl()}/auth/callback?next=/restablecer`,
   });
-  if (error) redirect(`/recuperar?error=${encodeURIComponent(error.message)}`);
-  redirect("/recuperar?mensaje=Te%20hemos%20enviado%20un%20enlace");
+  if (error) {
+    await clearRecoveryState();
+    if (error.status === 429) redirect("/recuperar?error=Demasiadas%20solicitudes.%20Espera%20antes%20de%20volver%20a%20intentarlo.");
+    redirect("/recuperar?error=No%20se%20pudo%20procesar%20la%20solicitud.%20Int%C3%A9ntalo%20m%C3%A1s%20tarde.");
+  }
+  redirect("/recuperar?mensaje=Si%20existe%20una%20cuenta%2C%20recibir%C3%A1s%20un%20enlace.%20%C3%81brelo%20en%20este%20mismo%20navegador.");
+}
+
+export async function resetRecoveredPasswordAction(formData: FormData): Promise<void> {
+  if (isDemoMode()) redirect("/recuperar");
+  const password = String(formData.get("newPassword") ?? "");
+  const confirmation = String(formData.get("confirmPassword") ?? "");
+  const supabase = await createSupabaseServerClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  if (userError || !user || !session || session.user.id !== user.id || !await hasRecoveryGrant(session)) {
+    await clearRecoveryState();
+    redirect("/recuperar?error=El%20enlace%20ha%20caducado.%20Solicita%20otro.");
+  }
+  if (password.length < 8 || password !== confirmation) redirect("/restablecer?error=Introduce%20dos%20contrase%C3%B1as%20iguales%20de%20al%20menos%208%20caracteres.");
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) redirect("/restablecer?error=No%20se%20pudo%20guardar.%20Revisa%20los%20requisitos%20de%20contrase%C3%B1a.");
+  await clearRecoveryState();
+  const { error: signOutError } = await supabase.auth.signOut({ scope: "global" });
+  if (signOutError) await supabase.auth.signOut({ scope: "local" });
+  revalidatePath("/", "layout");
+  redirect("/acceder?mensaje=password-restablecida");
 }
